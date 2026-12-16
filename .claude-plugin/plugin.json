@@ -1,0 +1,1 @@
+{ "name": "thread-convos", "version": "0.3.0", "description": "Select text, /ask: a Slack-style side thread in the right pane that collapses to a line under the message, forks and compacts", "types": "./types/index.d.ts" }

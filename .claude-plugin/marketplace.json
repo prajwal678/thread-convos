@@ -1,0 +1,5 @@
+{
+  "name": "thread-convos",
+  "owner": { "name": "samarth-clone" },
+  "plugins": [{ "name": "thread-convos", "source": "./" }]
+}
