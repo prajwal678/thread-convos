@@ -3,8 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Thread } from '../types'
 
-// Main-chat prompts after which an untouched thread compacts a stage
-// (1 at X, 2 at 2X, 3 at 4X).
+// Main-chat prompts after which an untouched thread's summary goes to main.
 const X = 10
 const SUMMARY_MODEL = 'haiku'
 // ponytail: one pane, one open thread; opening another swaps its content.
@@ -23,12 +22,16 @@ const clip = (s: string, n: number) => {
 
 const transcript = (t: Thread) => t.turns.map(x => `${x.who}: ${x.text}`).join('\n')
 
+// What the thread is called on screen: the `/ask <name>` name, else the selection.
+const label = (t: Thread) => t.name ?? t.about
+
 const marker = (t: Thread) =>
-  `╰──▸ ${clip(t.about, 48)} · ${t.asked} question${t.asked === 1 ? '' : 's'}`
+  `╰──▸ ${clip(label(t), 48)} · ${t.asked} question${t.asked === 1 ? '' : 's'}`
 
 const markdown = (t: Thread) =>
   [
     '---',
+    ...(t.name ? [`name: ${JSON.stringify(t.name)}`] : []),
     `selection: ${JSON.stringify(t.about)}`,
     `anchor: ${t.anchor ?? 'none'}`,
     `state: ${t.state}`,
@@ -72,16 +75,21 @@ function later($: $, fn: () => Promise<unknown>) {
   $.clock.after(0, () => void fn().catch(err => $.ui.toast(`thread-convos: ${String(err)}`)))
 }
 
+// Brings the newest turn into view, after the redraw the caller's change
+// brings; a pane not placed answers { deny }, ignored.
+const toEnd = ($: $) => later($, () => $.ui.scroll({ in: PANE, to: 'end' }))
+
 async function ask($: $, id: number, q: string) {
   const n = await read($, mainCount)
   const t = await patch($, id, t => ({
     ...t,
-    openedAt: n, // asking counts as opening: the compaction count restarts
+    openedAt: n, // asking counts as opening: the count toward telling main restarts
     turns: [...t.turns, { who: 'you' as const, text: q }],
     asked: t.asked + 1,
     isBusy: true,
   }))
   if (!t) return
+  toEnd($)
   // No `effort`: a level other than the session's can cost a cache write of
   // the whole conversation; asking for haste in the prompt costs nothing.
   const r = await $.model.fork({
@@ -93,32 +101,24 @@ async function ask($: $, id: number, q: string) {
   })
   const text = r.isAnswered ? r.text : `(no answer: ${r.reason})`
   await patch($, id, t => ({ ...t, turns: [...t.turns, { who: 'claude' as const, text }], isBusy: false }))
+  toEnd($)
 }
 
-// Summarise a thread down to `target` (or re-summarise new turns at its stage).
-async function compact($: $, id: number, target: 1 | 2 | 3) {
+// Tell the main chat a one-paragraph summary of the thread, once. The thread
+// keeps every turn: a summary shows in it only when the person asks there.
+async function tellMain($: $, id: number) {
   const t = await find($, id)
-  if (!t || t.isBusy || t.asked === 0) return
-  const stage = Math.max(target, t.stage) as 1 | 2 | 3
-  if (stage === t.stage && t.turns.every(x => x.who === 'summary')) return
-  const length = { 1: 'one short paragraph', 2: 'two sentences', 3: 'one line of at most 15 words' }[stage]
+  if (!t || t.isTold || t.isBusy || t.asked === 0) return
   const r = await $.model.complete({
     model: SUMMARY_MODEL,
     prompt:
-      `Summarise this side conversation about a passage in ${length}. ` +
+      'Summarise this side conversation about a passage in one short paragraph. ' +
       'Keep what the reader asked and the key answers. Plain text, no preamble.\n\n' +
       `Passage:\n"""${t.about}"""\n\nConversation:\n${transcript(t)}`,
   })
-  if (!r.isAnswered) return // ponytail: a failed summary leaves the thread as is; retried next trigger
-  await $.fs.write(`${await dir($)}/archive/${t.file}.${t.stage}.md`, markdown(t))
-  const done = await patch($, id, cur => ({
-    ...cur,
-    stage,
-    // Keep turns that arrived while the summary was being written.
-    turns: [{ who: 'summary' as const, text: r.text.trim() }, ...cur.turns.slice(t.turns.length)],
-    isTold: true,
-  }))
-  if (done && !t.isTold) {
+  if (!r.isAnswered) return // ponytail: a failed summary is retried at the next trigger
+  const done = await patch($, id, cur => ({ ...cur, stage: 1, isTold: true }))
+  if (done) {
     await $.session.append({
       message: {
         type: 'user',
@@ -128,21 +128,19 @@ async function compact($: $, id: number, target: 1 | 2 | 3) {
   }
 }
 
-// Compact every thread main has moved X, 2X, 4X prompts past.
-async function compactDue($: $) {
+// Tell the main chat about every thread it has moved X prompts past.
+async function tellDue($: $) {
   const n = await read($, mainCount)
   for (const t of await read($, threads)) {
     if (t.state === 'forked') continue
-    const past = n - Math.max(t.anchorAt, t.openedAt)
-    const target = past >= 4 * X ? 3 : past >= 2 * X ? 2 : past >= X ? 1 : 0
-    if (target > t.stage) await compact($, t.id, target as 1 | 2 | 3)
+    if (n - Math.max(t.anchorAt, t.openedAt) >= X) await tellMain($, t.id)
   }
 }
 
-// Mark collapsed (the line marker shows) and compact; the pane is handled by the caller.
+// Mark collapsed (the line marker shows) and tell main; the pane is handled by the caller.
 async function shelve($: $, id: number) {
   await patch($, id, cur => ({ ...cur, state: 'collapsed' }))
-  later($, () => compact($, id, 1))
+  later($, () => tellMain($, id))
 }
 
 async function collapse($: $, id: number) {
@@ -161,7 +159,7 @@ async function open($: $, id: number) {
   const t = await patch($, id, t => ({ ...t, state: 'open', openedAt: n }))
   await update($, openId, () => id)
   // `focus`: the reply field gets the keys, so the next words go to the thread.
-  if (t) void $.ui.open({ id: PANE, title: `Thread: ${clip(t.about, 40)}`, focus: true })
+  if (t) void $.ui.open({ id: PANE, title: `Thread: ${clip(label(t), 40)}`, focus: true }).then(() => toEnd($))
 }
 
 let cwd = '.'
@@ -210,11 +208,12 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ask',
       description: 'Ask about the text you selected, in a side thread in the right pane',
+      argumentHint: '[name]',
     })
     return next(e)
   })
 
-  on('command.run', { command: 'ask' }, async $ => {
+  on('command.run', { command: 'ask' }, async ($, e) => {
     const sel = await $.ui.selection()
     if (!sel?.text.trim()) {
       return {
@@ -226,10 +225,13 @@ export const register: Register = on => {
     const id = list.reduce((m, t) => Math.max(m, t.id), 0) + 1
     const n = await read($, mainCount)
     const about = sel.text.trim()
-    const slug = about.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)
+    // `/ask <name>` or `/ask "<name>"`; no name keeps the selection as the label.
+    const name = e.args.trim().replace(/^(["'])(.*)\1$/, '$2').trim()
+    const slug = (name || about).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)
     const t: Thread = {
       id,
       file: `t${id}-${slug || 'thread'}.md`,
+      ...(name ? { name } : {}),
       about,
       anchor: sel.requestId,
       state: 'collapsed',
@@ -246,11 +248,11 @@ export const register: Register = on => {
     return {}
   })
 
-  // Every prompt typed in the main chat counts toward compaction.
+  // Every prompt typed in the main chat counts toward telling main.
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind === 'composer' && !e.command && !e.isMeta && e.text.trim()) {
       await update($, mainCount, n => n + 1)
-      later($, () => compactDue($))
+      later($, () => tellDue($))
     }
     return next(e)
   })
@@ -297,35 +299,59 @@ export const register: Register = on => {
 
   // The thread: a wheel-scrolling body and its own reply field.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Markdown, Text } = $.ui.resolve(e)
     const t = await find($, await read($, openId))
     if (!t) return <Text dimColor>No thread open. Select text and /ask.</Text>
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" gap={1}>
-          <Text bold wrap="truncate-end">
+          <Text bold color="claude" wrap="truncate-end">
             about: "{clip(t.about, 40)}"
           </Text>
-          <Button key="collapse" label="▁" onPress={() => collapse($, t.id)} />
-          <Button key="fork" label="⑂ fork" onPress={() => fork($, t.id)} />
+          <Button key="collapse" label="▁" dimColor onPress={() => collapse($, t.id)} />
+          <Button key="fork" label="⑂ fork" dimColor onPress={() => fork($, t.id)} />
         </Box>
         <Box overflowY="scroll" flexDirection="column" paddingRight={3}>
           {t.turns.length === 0 && <Text dimColor>Ask about the selection below.</Text>}
-          {t.turns.map(x => (
-            <Text bold={x.who === 'you'}>
-              {x.who}: {x.text}
-            </Text>
-          ))}
-          {t.isBusy && <Text dimColor>claude: thinking…</Text>}
+          {/* As the main chat draws them: a question on a bar, an answer as Markdown
+              (code fences with syntax colours, inline code). The bar is `subtle`, not
+              the main chat's userMessageBackground, which is one step off the pane's
+              own background and does not show. `summary` turns come from state an
+              older version saved. */}
+          {t.turns.map(x =>
+            x.who === 'you' ? (
+              <Box marginTop={1} paddingX={1} backgroundColor="subtle">
+                <Text>❯ {x.text}</Text>
+              </Box>
+            ) : (
+              <Box marginTop={1} flexDirection="row">
+                <Text dimColor={x.who === 'summary'}>⏺ </Text>
+                <Markdown text={x.text} dimColor={x.who === 'summary'} />
+              </Box>
+            ),
+          )}
+          {t.isBusy && (
+            <Box marginTop={1}>
+              <Text dimColor>⏺ thinking…</Text>
+            </Box>
+          )}
         </Box>
-        <Input
-          key="reply"
-          autoFocus
-          placeholder={t.isBusy ? 'Answering…' : 'Ask about the selection…'}
-          onSubmit={v => {
-            if (v.trim() && !t.isBusy) void ask($, t.id, v.trim())
-          }}
-        />
+        {/* Framed as the main prompt is. No placeholder: the engine draws it in a
+            dim a plugin cannot change, which reads as typed text. */}
+        <Box flexDirection="column" borderStyle="round" borderColor="promptBorder" paddingX={1}>
+          <Input
+            key="reply"
+            autoFocus
+            onSubmit={v => {
+              if (v.trim() && !t.isBusy) void ask($, t.id, v.trim())
+            }}
+          />
+          {/* The engine's own keys between the prompt and a pane (abovePrompt:focus,
+              Esc), in the frame's colour: a step fainter than the engine's `⏎ submit`. */}
+          <Text color="promptBorder">
+            {t.isBusy ? 'answering… · ' : ''}esc: back to chat · ctrl+x tab: back here
+          </Text>
+        </Box>
       </Box>
     )
   })

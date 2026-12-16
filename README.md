@@ -4,8 +4,11 @@ A Claude Code mod for asking follow-up questions about one part of a long answer
 
 Select text in one of Claude's answers and type `/ask`. A Slack-style thread opens in a panel on the right, with its own reply box and trackpad scrolling. Close it (or press ▁) and it collapses to a line under the message, `╰──▸ <your selection> · N questions`; click the line to reopen it.
 
-- Answers come from a side call that sees the whole conversation but adds nothing to the main chat.
-- Each thread is saved to `~/.claude/threads/<session id>/`. When you collapse a thread, or the main chat moves 10 prompts past it, the thread is summarised (shorter again at 20 and 40 prompts). The first summary is added to the main chat once; earlier versions are kept in `archive/`.
+The reply box has the keyboard when the thread opens. Press Esc to go back to the main prompt, and ctrl+x tab to go back to the thread. ctrl+x tab moves through any rows above the prompt first, and a pane takes the keyboard only while the main prompt is empty.
+
+- Type `/ask <name>` to name the thread. The name shows on the pane and on the line under the message, and names the thread's file. With no name, the selection is used.
+- Answers come from a side call that sees the whole conversation but adds nothing to the main chat. Your questions are drawn on a grey bar and the answers as Claude's replies are: Markdown, code blocks with syntax colours, inline code. The pane scrolls to each new answer.
+- Each thread is saved to `~/.claude/threads/<session id>/`. When you collapse a thread, or the main chat moves 10 prompts past it, a one-paragraph summary of it is added to the main chat, once. The thread itself keeps every question and answer; ask in the thread if you want a summary there.
 - ⑂ fork continues the thread as a full conversation: it uses Claude Code's built-in `/branch` if your version has one, otherwise it opens a new iTerm tab with `claude --resume … --fork-session` (iTerm only).
 
 Needs Claude Code's fullscreen layout (`/config`), because `/ask` reads your mouse selection. Summaries use the `haiku` model.

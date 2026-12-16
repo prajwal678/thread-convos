@@ -3,16 +3,17 @@ export type ThreadState = 'open' | 'collapsed' | 'forked'
 export type Thread = {
   id: number
   file: string // name inside ~/.claude/threads/<session>/
+  name?: string // set by `/ask <name>`; shown in place of `about`
   about: string // the selected text
   anchor?: string // transcript row the selection came from
   state: ThreadState
-  stage: 0 | 1 | 2 | 3 // 0 full, 1 paragraph, 2 sentences, 3 one line
+  stage: 0 | 1 | 2 | 3 // 1 once main was told; 2 and 3 only in state an older version saved
   anchorAt: number // main-chat prompt count when made
   openedAt: number // main-chat prompt count when last opened or asked in
   asked: number
   turns: Turn[]
   isBusy: boolean
-  isTold: boolean // the stage-1 summary went to the main chat
+  isTold: boolean // the one summary went to the main chat
 }
 
 declare module 'claude-code' {
