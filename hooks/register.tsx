@@ -25,8 +25,11 @@ const transcript = (t: Thread) => t.turns.map(x => `${x.who}: ${x.text}`).join('
 // What the thread is called on screen: the `/ask <name>` name, else the selection.
 const label = (t: Thread) => t.name ?? t.about
 
+// `#<id>` is the number alt+<id> opens and closes it by.
 const marker = (t: Thread) =>
-  `╰──▸ ${clip(label(t), 48)} · ${t.asked} question${t.asked === 1 ? '' : 's'}`
+  `╰──▸ #${t.id} ${clip(label(t), 48)} · ${t.asked} question${t.asked === 1 ? '' : 's'}`
+
+const title = (t: Thread) => `Thread #${t.id}: ${clip(label(t), 40)}`
 
 const markdown = (t: Thread) =>
   [
@@ -159,7 +162,42 @@ async function open($: $, id: number) {
   const t = await patch($, id, t => ({ ...t, state: 'open', openedAt: n }))
   await update($, openId, () => id)
   // `focus`: the reply field gets the keys, so the next words go to the thread.
-  if (t) void $.ui.open({ id: PANE, title: `Thread: ${clip(label(t), 40)}`, focus: true }).then(() => toEnd($))
+  if (t) void $.ui.open({ id: PANE, title: title(t), focus: true }).then(() => toEnd($))
+}
+
+// Hand the keys from the pane back to the main prompt. The API has no call for
+// that (Esc is the person's), so the pane is closed and opened again without
+// `focus`; the `ui.close` hook takes a close of ours for no collapse.
+async function toPrompt($: $, id: number) {
+  const t = await find($, id)
+  if (!t) return
+  await $.ui.close({ id: PANE })
+  await $.ui.open({ id: PANE, title: title(t) })
+  toEnd($)
+}
+
+// alt+←/→: show the thread before or after the shown one, by number, wrapping;
+// with none shown, the first or the last.
+async function cycle($: $, step: 1 | -1) {
+  const ids = (await read($, threads)).filter(t => t.state !== 'forked').map(t => t.id)
+  if (!ids.length) return false
+  const cur = await read($, openId)
+  const i = cur === null ? (step === 1 ? -1 : 0) : ids.indexOf(cur)
+  const id = ids[(i + step + ids.length) % ids.length]!
+  if (id !== cur) await open($, id)
+  return true
+}
+
+// The reply box's text, for alt+←/→, which move by word while there is any.
+let draft = ''
+
+// alt+<id>: show thread <id> in the pane, or collapse it if it is the one shown.
+async function toggle($: $, id: number) {
+  const t = await find($, id)
+  if (!t || t.state === 'forked') return false
+  if ((await read($, openId)) === id) await collapse($, id)
+  else await open($, id)
+  return true
 }
 
 let cwd = '.'
@@ -257,6 +295,35 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // While a thread is open, Tab at an empty main prompt moves the keys to its
+  // reply box, and Tab in the pane moves them back (Shift+Tab still walks the
+  // pane's buttons). alt+1 to alt+9 show or collapse thread #1 to #9. alt+←/→,
+  // in an empty main prompt or reply box, show the thread before or after.
+  on('ui.key', async ($, e, next) => {
+    if (e.meta && !e.ctrl && !e.shift && /^[1-9]$/.test(e.key)) {
+      return (await toggle($, Number(e.key))) ? {} : next(e)
+    }
+    if (e.meta && !e.ctrl && !e.shift && (e.key === 'left' || e.key === 'right')) {
+      const isEmpty =
+        e.component === 'Prompt'
+          ? !(await $.prompt.read()).text
+          : e.component === 'Pane' && e.requestId === PANE && !draft
+      return isEmpty && (await cycle($, e.key === 'right' ? 1 : -1)) ? {} : next(e)
+    }
+    if (e.key !== 'tab' || e.ctrl || e.shift || e.meta) return next(e)
+    const id = await read($, openId)
+    if (id === null) return next(e)
+    if (e.component === 'Prompt' && !(await $.prompt.read()).text) {
+      await open($, id)
+      return {}
+    }
+    if (e.component === 'Pane' && e.requestId === PANE) {
+      await toPrompt($, id)
+      return {}
+    }
+    return next(e)
+  })
+
   // The person closing the pane by its close mark collapses the thread.
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const id = await read($, openId)
@@ -306,7 +373,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Box flexDirection="row" gap={1}>
           <Text bold color="claude" wrap="truncate-end">
-            about: "{clip(t.about, 40)}"
+            #{t.id} about: "{clip(t.about, 40)}"
           </Text>
           <Button key="collapse" label="▁" dimColor onPress={() => collapse($, t.id)} />
           <Button key="fork" label="⑂ fork" dimColor onPress={() => fork($, t.id)} />
@@ -342,14 +409,19 @@ export const register: Register = on => {
           <Input
             key="reply"
             autoFocus
+            onInput={v => {
+              draft = v
+            }}
             onSubmit={v => {
+              draft = ''
               if (v.trim() && !t.isBusy) void ask($, t.id, v.trim())
             }}
           />
-          {/* The engine's own keys between the prompt and a pane (abovePrompt:focus,
-              Esc), in the frame's colour: a step fainter than the engine's `⏎ submit`. */}
+          {/* The keys of the `ui.key` hook, in the frame's colour: a step fainter
+              than the engine's `⏎ submit`. */}
           <Text color="promptBorder">
-            {t.isBusy ? 'answering… · ' : ''}esc: back to chat · ctrl+x tab: back here
+            {t.isBusy ? 'answering… · ' : ''}tab: chat ⇄ thread · alt+←/→: other threads
+            {t.id <= 9 ? ` · alt+${t.id}: open/close` : ''}
           </Text>
         </Box>
       </Box>

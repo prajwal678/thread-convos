@@ -4,7 +4,7 @@ A Claude Code mod for asking follow-up questions about one part of a long answer
 
 Select text in one of Claude's answers and type `/ask`. A Slack-style thread opens in a panel on the right, with its own reply box and trackpad scrolling. Close it (or press ▁) and it collapses to a line under the message, `╰──▸ <your selection> · N questions`; click the line to reopen it.
 
-The reply box has the keyboard when the thread opens. Press Esc to go back to the main prompt, and ctrl+x tab to go back to the thread. ctrl+x tab moves through any rows above the prompt first, and a pane takes the keyboard only while the main prompt is empty.
+The reply box has the keyboard when the thread opens. While a thread is open, Tab moves between the main prompt and the thread; from the main prompt, only while it is empty. Each thread has a number (`╰──▸ #2 …`): alt+2 opens thread 2, and pressing it again collapses it. alt+← and alt+→ show the thread before or after the one shown, while the box you are in is empty (with text in it they move by word, as before). On macOS, alt is the Option key, sent as Alt: WezTerm does this for the left Option key by default; Ghostty does for US layouts (else set `macos-option-as-alt = left`); iTerm2 needs Profiles → Keys → Left Option key: Esc+, and Terminal.app "Use Option as Meta key".
 
 - Type `/ask <name>` to name the thread. The name shows on the pane and on the line under the message, and names the thread's file. With no name, the selection is used.
 - Answers come from a side call that sees the whole conversation but adds nothing to the main chat. Your questions are drawn on a grey bar and the answers as Claude's replies are: Markdown, code blocks with syntax colours, inline code. The pane scrolls to each new answer.

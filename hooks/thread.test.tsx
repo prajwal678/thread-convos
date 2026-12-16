@@ -90,7 +90,8 @@ test('ask in the pane, collapse to a line, reopen with every turn, main told onc
   // Scrolled to the end on open, on the question and on the answer. The kit
   // answers no `$.ui.scroll`: each one asked for comes back as its failure's toast.
   expect(s.toasts.filter(t => t.includes('no implementation for ui.scroll'))).toHaveLength(3)
-  expect(await pane.find({ type: 'Text', text: /esc: back to chat · ctrl\+x tab: back here/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'tab: chat ⇄ thread · alt+←/→: other threads · alt+1: open/close' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^#1 about: "quick brown fox"$/ })).toBeDefined()
   expect(s.files[FILE1]).toContain('why that phrase?')
   // Main-chat prompts are never taken.
   expect((await $.prompt.submit({ text: 'hello', ...TYPED })).text).toBe('hello')
@@ -105,7 +106,7 @@ test('ask in the pane, collapse to a line, reopen with every turn, main told onc
   expect(told()).toHaveLength(1)
   expect(JSON.stringify(told()[0])).toContain('Side thread on \\"quick brown fox\\" (summary): SUMMARY')
   const line = await $.ui.mount(MSG1)
-  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ quick brown fox · 1 question')
+  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ #1 quick brown fox · 1 question')
 
   // Pressing the line opens the thread in the pane again, with every turn.
   await line.press({ key: 't1' })
@@ -139,13 +140,13 @@ test('/ask <name> names the thread on the pane, the line and the file; no name k
   await $.command.run({ ...ASK, args: ' "fox talk" ' })
   s.sel = { text: 'a lazy dog', requestId: 'msg-1' }
   await $.command.run(ASK)
-  expect(s.titles).toEqual(['Thread: fox talk', 'Thread: a lazy dog'])
+  expect(s.titles).toEqual(['Thread #1: fox talk', 'Thread #2: a lazy dog'])
   expect(s.files['/h/.claude/threads/s1/t1-fox-talk.md']).toContain('name: "fox talk"')
   expect(s.files['/h/.claude/threads/s1/t1-fox-talk.md']).toContain('selection: "quick brown fox"')
   expect(s.files[FILE2]).not.toContain('name:')
   const line = await $.ui.mount(MSG1)
-  expect(await line.find({ type: 'Button', text: /╰──▸ fox talk · 0 questions/ })).toBeDefined()
-  expect(await line.find({ type: 'Button', text: /╰──▸ a lazy dog · 0 questions/ })).toBeDefined()
+  expect(await line.find({ type: 'Button', text: /╰──▸ #1 fox talk · 0 questions/ })).toBeDefined()
+  expect(await line.find({ type: 'Button', text: /╰──▸ #2 a lazy dog · 0 questions/ })).toBeDefined()
   await line.unmount()
 })
 
@@ -172,7 +173,7 @@ test('pane look: question bar, orange header, dim buttons, framed reply box with
   expect(input?.props?.key).toBe('reply')
   expect(input?.props?.placeholder).toBeUndefined()
   const hint = inFrame.find(n => n.type === 'Text' && n.props?.color === 'promptBorder' && !n.props?.dimColor)
-  expect(JSON.stringify(hint?.children)).toContain('esc: back to chat · ctrl+x tab: back here')
+  expect(JSON.stringify(hint?.children)).toContain('tab: chat ⇄ thread')
   await pane.unmount()
 })
 
@@ -218,7 +219,7 @@ test('an open thread keeps its line, and pressing it re-opens the pane', async (
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run(ASK)
   const line = await $.ui.mount(MSG1)
-  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ quick brown fox · 0 questions')
+  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ #1 quick brown fox · 0 questions')
   await line.press({ key: 't1' })
   expect(s.opened).toEqual(['thread', 'thread'])
   await line.unmount()
